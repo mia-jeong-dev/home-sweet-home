@@ -11,9 +11,22 @@ canvas { display:block; }
 
 #hud {
   position:fixed; top:0; left:0; right:0;
-  display:flex; align-items:center; padding:9px 16px; gap:10px;
+  display:flex; align-items:center; padding:6px 16px; gap:10px;
   background:rgba(0,0,0,.6); backdrop-filter:blur(4px); z-index:10; pointer-events:none;
+  flex-wrap:wrap;
 }
+#nav-btns {
+  position:fixed; top:46px; left:0; right:0;
+  display:flex; justify-content:center; gap:8px;
+  z-index:10; padding:4px 8px; pointer-events:none;
+}
+.nav-btn {
+  background:rgba(0,0,0,.72); border:1.5px solid #c8a050;
+  border-radius:20px; padding:5px 14px; font-size:12px; color:#f5d060;
+  cursor:pointer; pointer-events:all; backdrop-filter:blur(4px);
+  transition:background .15s; white-space:nowrap;
+}
+.nav-btn:hover { background:rgba(40,24,0,.9); }
 #hud h1 { font-size:16px; color:#f5d060; }
 #hud-name { font-size:13px; color:#bbb; }
 #hud-coins { margin-left:auto; font-size:15px; color:#f5d060; font-weight:bold; }
@@ -106,8 +119,13 @@ canvas { display:block; }
   <span id="hud-pi"></span>
   <span id="hud-weather" style="font-size:14px;margin-left:4px"></span>
 </div>
-<div id="hint"><kbd>Space</kbd><span id="hint-text">심기</span></div>
-<div id="ctrl-hint">WASD 이동 &nbsp;·&nbsp; 마우스 드래그 각도 조절 &nbsp;·&nbsp; Space 상호작용</div>
+<div id="nav-btns">
+  <button class="nav-btn" onclick="teleportTo('shop')">🛒 상점</button>
+  <button class="nav-btn" onclick="teleportTo('market')">💰 판매소</button>
+  <button class="nav-btn" onclick="teleportTo('farm')">🌱 내 농장</button>
+</div>
+<div id="hint"><kbd>E</kbd><span id="hint-text">심기</span></div>
+<div id="ctrl-hint">WASD 이동 &nbsp;·&nbsp; 마우스 드래그 각도 조절 &nbsp;·&nbsp; E 상호작용 &nbsp;·&nbsp; Space 점프</div>
 
 <div id="mo">
   <div id="mp">
@@ -148,13 +166,13 @@ const PT = [
   {id:'good',    name:'좋은 감자',    coin:38,   sec:180,   hex:'#5088ff', seed:20 },
   {id:'great',   name:'훌륭한 감자',  coin:75,   sec:360,   hex:'#b060ff', seed:40 },
   {id:'king',    name:'대왕 감자',    coin:120,  sec:700,   hex:'#ff5555', seed:80 },
-  {id:'rainbow', name:'레인보우 감자',coin:300,  sec:1800,  hex:'#ffffff', seed:150},
-  {id:'golden',  name:'황금 감자',    coin:600,  sec:3600,  hex:'#ffd700', seed:300},
+  {id:'golden',  name:'황금 감자',    coin:300,  sec:1800,  hex:'#ffd700', seed:150},
+  {id:'rainbow', name:'레인보우 감자',coin:600,  sec:3600,  hex:'#ffffff', seed:300},
 ];
 const PTM = Object.fromEntries(PT.map(p=>[p.id,p]));
 const WATER_SAVE = 0.25;
 // Stock prob for premium seeds (re-rolled each shop open)
-const STOCK_PROB={king:1/3, rainbow:0.25, golden:0.15};
+const STOCK_PROB={king:1/3, rainbow:0.15, golden:0.25};
 let shopStock={};
 
 // ── Weather ──
@@ -182,6 +200,8 @@ const LS_WEA='pf2_wea';
 let currentWeather='clear';
 let weatherVfx=null;
 let pvx=0, pvz=0;
+let jumpY=0, jumpVY=0;
+const JUMP_VEL=0.25, GRAVITY=0.014;
 
 // ── LocalStorage ──
 const LS = {nm:'pf2_name', co:'pf2_coins', wc:'pf2_wc', si:'pf2_seeds', pi:'pf2_potatoes', dl:'pf2_daily', sk:'pf2_stock', fd:'pf2_farm'};
@@ -433,6 +453,30 @@ function buildFarmerNPC(g, x, y, z){
 }
 
 // ── Build shop ──
+function buildSeedSack(g, x, z, ry){
+  const mat=new THREE.MeshLambertMaterial({color:0xb8943c});
+  const sg=new THREE.Group();
+  sg.position.set(x, 0.15, z);
+  sg.rotation.y=ry||0;
+  // bulgy body
+  const body=new THREE.Mesh(new THREE.SphereGeometry(.3,8,7), mat);
+  body.scale.set(1, 1.35, 0.92);
+  body.position.y=.42;
+  body.castShadow=true;
+  sg.add(body);
+  // tied neck
+  const tie=new THREE.Mesh(new THREE.CylinderGeometry(.09,.14,.18,6), mat);
+  tie.position.y=.87;
+  sg.add(tie);
+  // jute stripe
+  const stripe=new THREE.Mesh(new THREE.TorusGeometry(.27,.022,4,10),
+    new THREE.MeshLambertMaterial({color:0x8a6020}));
+  stripe.rotation.x=Math.PI/2;
+  stripe.position.y=.36;
+  sg.add(stripe);
+  g.add(sg);
+}
+
 function buildShop(){
   const g=new THREE.Group(); g.position.copy(SHOP_POS); scene.add(g);
 
@@ -468,6 +512,16 @@ function buildShop(){
   const st2=new THREE.Mesh(new THREE.BoxGeometry(2.5,.13,.12),
     new THREE.MeshBasicMaterial({color:0xffdd00}));
   st2.position.set(0,2.65,-2.52); g.add(st2);
+  // Decorative seed sacks — back wall row
+  buildSeedSack(g, -1.9, 1.9, 0.3);
+  buildSeedSack(g,  0.0, 2.1, -0.2);
+  buildSeedSack(g,  1.9, 1.9, -0.4);
+  // Left wall cluster
+  buildSeedSack(g, -2.4, 0.4, 0.8);
+  buildSeedSack(g, -2.4, 1.3, -0.3);
+  // Right wall cluster
+  buildSeedSack(g,  2.4, 0.4, -0.7);
+  buildSeedSack(g,  2.4, 1.3,  0.4);
   buildFarmerNPC(g, 0, 0, -1.0);
 }
 
@@ -963,7 +1017,10 @@ function showModal(title,html){
   document.getElementById('mb').innerHTML=html;
   document.getElementById('mo').classList.add('open');
 }
-window.closeModal=()=>document.getElementById('mo').classList.remove('open');
+window.closeModal=()=>{
+  document.getElementById('mo').classList.remove('open');
+  if(window._stockTick){ clearInterval(window._stockTick); window._stockTick=null; }
+};
 document.getElementById('mo').addEventListener('click',e=>{
   if(e.target===document.getElementById('mo')) closeModal();
 });
@@ -1202,11 +1259,8 @@ function openShop(){
       <div><div class="pcn">${pt.name} <span style="color:#7ddc44">보유 ${seedInv[pt.id]||0}개</span>${stockTag}</div>
       <div class="pci">${pt.seed?`씨앗 ${pt.seed}코인`:'무료'} · 감자 <span style="color:#7ddc44">${pt.coin}코인</span>${dailyInfo}${probInfo} · ${fmtS(pt.sec)} 성장</div></div>
     </div>`;}).join('');
-  const nextMs=stockNextMs();
-  const mm=String(Math.floor(nextMs/60000)).padStart(2,'0');
-  const ss=String(Math.floor((nextMs%60000)/1000)).padStart(2,'0');
   showModal('🛒 상점',`
-    <div style="font-size:12px;color:#f5d060;margin-bottom:8px;font-weight:bold;letter-spacing:1px">🌱 씨앗 <span style="color:#aaa;font-weight:normal;font-size:11px">· 재고 초기화 ${mm}:${ss} 후</span></div>
+    <div style="font-size:12px;color:#f5d060;margin-bottom:8px;font-weight:bold;letter-spacing:1px">🌱 씨앗 <span id="shop-stock-cd" style="color:#aaa;font-weight:normal;font-size:11px"></span></div>
     ${seedSection}
     <div style="font-size:12px;color:#f5d060;margin:12px 0 8px;font-weight:bold;letter-spacing:1px">🔧 도구</div>
     <div class="pc" onclick="buyWC()">
@@ -1225,6 +1279,18 @@ function openShop(){
       <div class="pci">심어진 감자 모두 제거</div></div>
     </div>
   `);
+  if(window._stockTick) clearInterval(window._stockTick);
+  const cdEl=()=>document.getElementById('shop-stock-cd');
+  const updateCd=()=>{
+    const el=cdEl(); if(!el) return;
+    const ms=stockNextMs();
+    if(ms<=0){ el.textContent=''; return; }
+    const mm=String(Math.floor(ms/60000)).padStart(2,'0');
+    const ss=String(Math.floor((ms%60000)/1000)).padStart(2,'0');
+    el.textContent=`· 재고 초기화 ${mm}:${ss} 후`;
+  };
+  updateCd();
+  window._stockTick=setInterval(updateCd,1000);
 }
 window.confirmBuySeed=(tid)=>{
   const pt=PTM[tid];
@@ -1296,6 +1362,18 @@ window.buySpkr=()=>{
   saveF(myId,fd); rebuildFarmPlants(myId); closeModal();
   toast('🌀 스프링클러! 모든 칸에 물 뿌렸습니다');
 };
+window.teleportTo=(dest)=>{
+  if(!playerMesh) return;
+  if(dest==='shop'){
+    playerMesh.position.set(SHOP_POS.x, 0, SHOP_POS.z-4.5);
+  } else if(dest==='market'){
+    playerMesh.position.set(MARKET_POS.x, 0, MARKET_POS.z-4.5);
+  } else if(dest==='farm'){
+    playerMesh.position.set(FARM_POS[0].x, 0, FARM_POS[0].z+5);
+  }
+  pvx=0; pvz=0; jumpY=0; jumpVY=0;
+  checkNearby();
+};
 window.doReset=()=>{
   if(!confirm('내 농장을 초기화할까요?')) return;
   const fd=emptyFarm(pName); farmData[myId]=fd; saveF(myId,fd);
@@ -1356,8 +1434,8 @@ window.sellAll=()=>{
 
 // ── Tutorial ──
 const TUT=[
-  '🌱 상점 근처에서 Space를 눌러\n씨앗을 사고 농장 칸에 심어보세요!',
-  '🌿 잘했어요! 감자가 자라고 있어요.\n다 자라면 Space로 수확하세요 🥔',
+  '🌱 상점 근처에서 E를 눌러\n씨앗을 사고 농장 칸에 심어보세요!',
+  '🌿 잘했어요! 감자가 자라고 있어요.\n다 자라면 E로 수확하세요 🥔',
   '🏪 수확했어요!\n판매소에 가서 감자를 팔아보세요!',
   '🛒 멋져요! 상점에서\n새로운 씨앗을 구매해보세요!',
 ];
@@ -1444,7 +1522,11 @@ window.openInventory=openInventory;
 const keys={};
 window.addEventListener('keydown',e=>{
   const k=e.key.toLowerCase(); keys[k]=true;
-  if(k===' '){ checkNearby(); doInteract(); e.preventDefault(); }
+  if((k==='e'||k==='ㄷ')&&!e.repeat){ checkNearby(); doInteract(); e.preventDefault(); }
+  if(k===' '&&!e.repeat){
+    if(jumpY<0.01&&jumpVY===0) jumpVY=JUMP_VEL;
+    e.preventDefault();
+  }
   if((k==='w'||k==='ㅈ')&&!e.repeat) doWater();
   if(['arrowup','arrowdown','arrowleft','arrowright','w','a','s','d'].includes(k)) e.preventDefault();
 });
@@ -1525,10 +1607,16 @@ function movePlayer(){
     while(da>Math.PI) da-=Math.PI*2; while(da<-Math.PI) da+=Math.PI*2;
     playerMesh.rotation.y+=da*.2;
     walkPhase+=.2;
-    playerMesh.position.y=Math.abs(Math.sin(walkPhase))*.07;
+    var walkBob=Math.abs(Math.sin(walkPhase))*.07;
   } else {
-    playerMesh.position.y*=.85;
+    var walkBob=playerMesh.position.y>jumpY?(playerMesh.position.y-jumpY)*.85:0;
   }
+  if(jumpVY>0||jumpY>0){
+    jumpVY-=GRAVITY;
+    jumpY=Math.max(0,jumpY+jumpVY);
+    if(jumpY<=0){ jumpY=0; jumpVY=0; }
+  }
+  playerMesh.position.y=jumpY+walkBob;
 }
 
 // ── Animate ──
