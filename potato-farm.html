@@ -204,12 +204,14 @@ let jumpY=0, jumpVY=0;
 const JUMP_VEL=0.25, GRAVITY=0.014;
 
 // ── LocalStorage ──
-const LS = {nm:'pf2_name', co:'pf2_coins', wc:'pf2_wc', si:'pf2_seeds', pi:'pf2_potatoes', dl:'pf2_daily', sk:'pf2_stock', fd:'pf2_farm'};
+const LS = {nm:'pf2_name', co:'pf2_coins', wc:'pf2_wc', si:'pf2_seeds', pi:'pf2_potatoes', dl:'pf2_daily', sk:'pf2_stock', fd:'pf2_farm', ex:'pf2_expand'};
 const STOCK_TTL=10*60*1000;
 let pName='', coins=0, wc=0, seedInv={}, potatoInv={}, dailyBuy={};
+let farmExpand=0; // 0=기본 1=옆2칸 2=뒤한줄 3=넓어짐
 function loadLS(){
   coins=+(localStorage.getItem(LS.co)||0);
   wc=+(localStorage.getItem(LS.wc)||0);
+  farmExpand=+(localStorage.getItem(LS.ex)||0);
   try{ seedInv=JSON.parse(localStorage.getItem(LS.si)||'{}'); }catch(e){ seedInv={}; }
   try{ potatoInv=JSON.parse(localStorage.getItem(LS.pi)||'{}'); }catch(e){ potatoInv={}; }
   try{ dailyBuy=JSON.parse(localStorage.getItem(LS.dl)||'{}'); }catch(e){ dailyBuy={}; }
@@ -278,6 +280,18 @@ const PW=3.5, PG=0.5, COLS=3, ROWS=2;
 const FW=COLS*(PW+PG);   // 12
 const FD=ROWS*(PW+PG);   // 8
 
+// ── Dynamic farm dimensions (expand only affects myId) ──
+function fCols(fid){ return (fid===myId&&farmExpand>=1)?4:COLS; }
+function fRows(fid){ return (fid===myId&&farmExpand>=2)?3:ROWS; }
+function fPW(fid)  { return (fid===myId&&farmExpand>=3)?4.5:PW; }
+function fFW(fid)  { const c=fCols(fid),pw=fPW(fid); return c*(pw+PG); }
+function fFD(fid)  { const r=fRows(fid),pw=fPW(fid); return r*(pw+PG); }
+function fN(fid)   { return fCols(fid)*fRows(fid); }
+function fLP(i,fid){
+  const cols=fCols(fid),rows=fRows(fid),pw=fPW(fid),s=pw+PG;
+  return {x:(i%cols-(cols-1)/2)*s, z:(Math.floor(i/cols)-(rows-1)/2)*s};
+}
+
 // 6 farm positions – wide enough to avoid overlap (FW=12, FD=8 → ~14×10 footprint)
 const FARM_POS=[
   new THREE.Vector3(  0, 0,   0),  // mine
@@ -309,10 +323,9 @@ function buildPlotWC(){
   [myId,...OTHER_SLOTS].forEach(fid=>{
     plotWC[fid]=[];
     const fp=farmGrps[fid]?.position||{x:0,z:0};
-    for(let i=0;i<6;i++){
-      const lx=(i%COLS-(COLS-1)/2)*(PW+PG);
-      const lz=(Math.floor(i/COLS)-(ROWS-1)/2)*(PW+PG);
-      plotWC[fid][i]={x:fp.x+lx, z:fp.z+lz};
+    for(let i=0;i<fN(fid);i++){
+      const lp=fLP(i,fid);
+      plotWC[fid][i]={x:fp.x+lp.x, z:fp.z+lp.z};
     }
   });
 }
@@ -327,7 +340,7 @@ function plotLP(i){
 function plotWP(fid,i){
   if(plotWC[fid]?.[i]) return plotWC[fid][i];
   const fp=farmGrps[fid]?.position;
-  const lp=plotLP(i);
+  const lp=fLP(i,fid);
   return {x:(fp?fp.x:0)+lp.x, z:(fp?fp.z:0)+lp.z};
 }
 
@@ -361,22 +374,23 @@ function buildFarm(fid,center,isMe){
 
   const pM=new THREE.MeshLambertMaterial({color:0x8a6030});
   const rM=new THREE.MeshLambertMaterial({color:0xb07840});
-  const hw=FW/2+0.7, hd=FD/2+0.7;
+  const fw=fFW(fid), fd_=fFD(fid), pw=fPW(fid), n=fN(fid);
+  const hw=fw/2+0.7, hd=fd_/2+0.7;
 
   // Grass pad
-  const pad=new THREE.Mesh(new THREE.BoxGeometry(FW+1.4,0.15,FD+1.4),
+  const pad=new THREE.Mesh(new THREE.BoxGeometry(fw+1.4,0.15,fd_+1.4),
     new THREE.MeshLambertMaterial({color:isMe?0x3d7018:0x2d5a10}));
   pad.position.y=-0.08; pad.receiveShadow=true; g.add(pad);
 
-  // Fence posts
-  [[-hw,-hd],[-hw/2,-hd],[0,-hd],[hw/2,-hd],[hw,-hd],
-   [-hw,0],[hw,0],
-   [-hw,hd],[-hw/2,hd],[0,hd],[hw/2,hd],[hw,hd]].forEach(([x,z])=>{
+  // Fence posts (corner + midpoints)
+  const postXs=[-hw,-hw/2,0,hw/2,hw];
+  const postZs=[-hd,0,hd];
+  postXs.forEach(x=>postZs.forEach(z=>{
     const p=new THREE.Mesh(new THREE.BoxGeometry(.12,.8,.12),pM);
     p.position.set(x,.35,z); p.castShadow=true; g.add(p);
-  });
+  }));
   // Fence rails
-  [[0,-hd,FW+1.4,'x'],[0,hd,FW+1.4,'x'],[-hw,0,FD+1.4,'z'],[hw,0,FD+1.4,'z']]
+  [[0,-hd,fw+1.4,'x'],[0,hd,fw+1.4,'x'],[-hw,0,fd_+1.4,'z'],[hw,0,fd_+1.4,'z']]
     .forEach(([x,z,len,ax])=>{
       [[.5],[.25]].forEach(([h])=>{
         const r=new THREE.Mesh(new THREE.BoxGeometry(ax==='x'?len:.09,.07,ax==='z'?len:.09),rM);
@@ -392,9 +406,9 @@ function buildFarm(fid,center,isMe){
 
   // Plots
   const plots=[], plants=[];
-  for(let i=0;i<6;i++){
-    const lp=plotLP(i);
-    const pm=new THREE.Mesh(new THREE.BoxGeometry(PW,.14,PW),
+  for(let i=0;i<n;i++){
+    const lp=fLP(i,fid);
+    const pm=new THREE.Mesh(new THREE.BoxGeometry(pw,.14,pw),
       new THREE.MeshLambertMaterial({color:0x7a4a18}));
     pm.position.set(lp.x,0,lp.z); pm.receiveShadow=true;
     pm.userData={fid,idx:i}; g.add(pm); plots.push(pm);
@@ -767,14 +781,6 @@ function addDeco(){
     });
     scene.add(g);
   }
-  // Path stones: farm 0 → shop
-  for(let i=0;i<8;i++){
-    const t=i/7;
-    const stone=new THREE.Mesh(new THREE.CylinderGeometry(.28+Math.random()*.1,.33,.06,7),
-      new THREE.MeshLambertMaterial({color:0xaaa090}));
-    stone.position.set((Math.random()-.5)*.6,.01,t*16+0.5+(Math.random()-.5)*.5);
-    scene.add(stone);
-  }
 }
 
 // ── Player model (감자신) ──
@@ -937,7 +943,7 @@ function rebuildPlant(fid,i){
     pg.add(sub);
   });
 }
-function rebuildFarmPlants(fid){ for(let i=0;i<6;i++) rebuildPlant(fid,i); }
+function rebuildFarmPlants(fid){ for(let i=0;i<fN(fid);i++) rebuildPlant(fid,i); }
 
 // ── Growth math ──
 function growProgress(d){
@@ -955,8 +961,8 @@ function remainSec(d){
 function fmtS(s){ s=Math.ceil(s); return s<60?s+'초':s<3600?Math.floor(s/60)+'분'+(s%60?' '+s%60+'초':''):Math.floor(s/3600)+'시간'; }
 
 // ── Firebase ──
-function emptyFarm(n){ return {ownerName:n,lastActive:Date.now(),
-  plots:Array.from({length:6},()=>[])}; }
+function emptyFarm(n,plotN=6){ return {ownerName:n,lastActive:Date.now(),
+  plots:Array.from({length:plotN},()=>[])}; }
 function normalizePlots(fd){
   if(!fd||!Array.isArray(fd.plots)) return fd;
   fd.plots=fd.plots.map(p=>{
@@ -1042,7 +1048,7 @@ function checkNearby(){
   outer:for(const fid of _allFarms){
     const wcs=plotWC[fid];
     if(!wcs) continue;
-    for(let i=0;i<6;i++){
+    for(let i=0;i<wcs.length;i++){
       const w=wcs[i]; if(!w) continue;
       const dx=px-w.x, dz=pz-w.z;
       if(dx*dx+dz*dz<PR2){ nearTarget={type:'plot',fid,idx:i}; break outer; }
@@ -1278,6 +1284,23 @@ function openShop(){
       <div><div class="pcn">🔄 내 농장 초기화</div>
       <div class="pci">심어진 감자 모두 제거</div></div>
     </div>
+    <div style="font-size:12px;color:#f5d060;margin:12px 0 8px;font-weight:bold;letter-spacing:1px">🏗️ 농장 확장</div>
+    ${[1,2,3].map(lv=>{
+      const done=farmExpand>=lv;
+      const locked=farmExpand<lv-1;
+      const cost=EXPAND_COSTS[lv];
+      const label=EXPAND_LABELS[lv];
+      const canBuy=!done&&!locked&&coins>=cost;
+      const dot=done?'#7ddc44':locked?'#444':'#f5a623';
+      const style=done||locked?'opacity:.5;cursor:not-allowed':'';
+      const click=done||locked?'':`onclick="doExpand(${lv})"`;
+      const badge=done?'<span style="color:#7ddc44">✅ 완료</span>':locked?'<span style="color:#666">🔒 잠김</span>':`<span style="color:#f5a623">${cost}🪙</span>`;
+      return `<div class="pc" ${click} style="${style}">
+        <div class="pcdot" style="background:${dot}"></div>
+        <div><div class="pcn">확장 ${lv}단계 ${badge}</div>
+        <div class="pci">${label}</div></div>
+      </div>`;
+    }).join('')}
   `);
   if(window._stockTick) clearInterval(window._stockTick);
   const cdEl=()=>document.getElementById('shop-stock-cd');
@@ -1376,8 +1399,39 @@ window.teleportTo=(dest)=>{
 };
 window.doReset=()=>{
   if(!confirm('내 농장을 초기화할까요?')) return;
-  const fd=emptyFarm(pName); farmData[myId]=fd; saveF(myId,fd);
+  const fd=emptyFarm(pName,fN(myId)); farmData[myId]=fd; saveF(myId,fd);
   rebuildFarmPlants(myId); toast('농장 초기화 완료'); closeModal();
+};
+function rebuildMyFarm(){
+  if(farmGrps[myId]){
+    farmGrps[myId].traverse(o=>{ if(o.geometry) o.geometry.dispose(); });
+    scene.remove(farmGrps[myId]);
+  }
+  delete farmGrps[myId]; delete plotMeshes[myId]; delete plantGrps[myId];
+  buildFarm(myId,FARM_POS[0],true);
+  buildPlotWC();
+  rebuildFarmPlants(myId);
+}
+const EXPAND_COSTS=[0,100,500,1000];
+const EXPAND_LABELS=['','옆으로 2칸 추가 (3×2→4×2)','뒤로 한 줄 추가 (4×2→4×3)','모든 칸 넓어짐 (4×3 대형)'];
+window.doExpand=(lv)=>{
+  if(farmExpand>=lv){ toast('이미 완료된 확장입니다'); return; }
+  if(farmExpand<lv-1){ toast('이전 단계부터 확장하세요'); return; }
+  const cost=EXPAND_COSTS[lv];
+  if(coins<cost){ toast(`코인이 부족합니다 (필요: ${cost}🪙)`); return; }
+  coins-=cost;
+  farmExpand=lv;
+  localStorage.setItem(LS.ex,lv);
+  saveLS(); updateHUD();
+  const fd=farmData[myId];
+  if(fd&&Array.isArray(fd.plots)){
+    const need=fN(myId);
+    while(fd.plots.length<need) fd.plots.push([]);
+    saveF(myId,fd);
+  }
+  rebuildMyFarm();
+  closeModal();
+  toast('🌱 농장이 확장되었습니다!');
 };
 
 function openMarket(){
